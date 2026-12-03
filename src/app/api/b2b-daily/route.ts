@@ -66,15 +66,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
   }
   kept.sort((a, b) => (b.audit.confidence + b.audit.best!.impact / 2) - (a.audit.confidence + a.audit.best!.impact / 2));
+  // No two emails on the same day make the same point more than twice, so the batch never reads like one template.
+  const perTheme = new Map<string, number>();
+  const varied = kept.filter(k => { const t = k.audit.best!.theme; const n = perTheme.get(t) ?? 0; if (n >= (t === 'message' ? 99 : 2)) return false; perTheme.set(t, n + 1); return true; });
 
   const out: Lead[] = [];
   const preview: unknown[] = [];
-  for (const { lead, audit } of kept.slice(0, need)) {
+  for (const { lead, audit } of varied.slice(0, need)) {
     if (Date.now() > deadline) break;
     const draft = await draftFromAudit(lead.title, audit).catch(() => null);
     if (!draft) { rejected.push({ name: lead.title, why: 'draft did not pass the checks' }); continue; }
     const best = audit.best!;
-    const why = `Why this lead (checked on their site): ${best.problem} They say: "${best.evidence}" The change: ${best.fix}. ${audit.sells ? `They sell: ${audit.sells}.` : ''}`;
+    const why = `Why this lead (checked on their site): ${best.problem}. ${best.kind === 'quote' ? `Their words: "${best.evidence}".` : best.observation} The change: ${best.fix}. ${audit.sells ? `They sell: ${audit.sells}.` : ''}`;
     out.push({
       ...lead,
       score: audit.confidence,
@@ -84,7 +87,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       ...(audit.person ? { contactName: audit.person.name, contactTitle: audit.person.role } : {}),
       contactLinks: { ...lead.contactLinks, segment: 'b2b', audited: new Date().toISOString() },
     });
-    preview.push({ company: lead.title, confidence: audit.confidence, problem: best.problem, evidence: best.evidence, fix: best.fix, draft });
+    preview.push({ company: lead.title, kind: best.kind, theme: best.theme, confidence: audit.confidence, problem: best.problem, evidence: best.evidence, fix: best.fix, draft });
   }
 
   if (!dry) {

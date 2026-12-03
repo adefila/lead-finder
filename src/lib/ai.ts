@@ -16,7 +16,18 @@ export type Provider = 'gemini' | 'workers' | 'anthropic';
 
 type AiBinding = { run: (model: string, input: Record<string, unknown>) => Promise<{ response?: string } | string> };
 function binding(): AiBinding | null {
-  try { return ((getCloudflareContext().env as unknown as { AI?: AiBinding }).AI) ?? null; } catch { return null; }
+  try { const b = (getCloudflareContext().env as unknown as { AI?: AiBinding }).AI; if (b) return b; } catch { /* not running in the Worker */ }
+  // Outside the Worker (a local test): the same model through Cloudflare's REST API, when CF_ACCOUNT_ID and CF_AI_TOKEN are set.
+  const acc = process.env.CF_ACCOUNT_ID, tok = process.env.CF_AI_TOKEN;
+  if (!acc || !tok) return null;
+  return {
+    run: async (model, input) => {
+      const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc}/ai/run/${model}`, { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      const j = await r.json() as { result?: { response?: string }; errors?: unknown };
+      if (!r.ok || !j.result) throw new Error(`Workers AI REST ${r.status}: ${JSON.stringify(j.errors).slice(0, 160)}`);
+      return j.result;
+    },
+  };
 }
 
 // A provider that has failed for a reason that will not fix itself during this run (403, no credit) is not tried again until the Worker restarts.
