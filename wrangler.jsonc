@@ -21,5 +21,5 @@
   },
   // The timers: send the next email every 15 minutes, find leads at 07:00 UTC and look for their emails at 12:00 UTC.
   // They replace the cron-job.org timer and the two daily jobs in vercel.json.
-  "triggers": { "crons": ["*/15 * * * *", "0 7 * * *", "0 12 * * *"] }
+  "triggers": { "crons": ["*/15 * * * *", "0 12 * * *", "30 7 * * *"] }
 }

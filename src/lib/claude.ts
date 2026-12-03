@@ -1,13 +1,14 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { ask } from '@/lib/ai';
 import type { Lead } from '@/types/lead';
 import { humanize } from '@/lib/compose';
 import { dedupeGreeting, ensureGreeting, fixCurrency, fixGreeting, softenAbsolutes, softenOptOut } from '@/lib/greeting';
 import { templateDraft, templateFollowUp } from '@/lib/templatedraft';
 import { systemsFor, hasCheck, isJobLead, isB2B, leadLanguage, leadStory, LANGUAGE_NAME } from '@/lib/leadview';
 
+// The model name is kept for the call sites; which model really answers is decided in ai.ts (Gemini when its key is set, else Claude).
 const MODEL = 'claude-haiku-4-5-20251001';
 
-const SAMUEL = `
+export const SAMUEL = `
 Samuel Adefila is a Top-Rated web developer and designer (Upwork, 100% Job Success Score, 50+ sites delivered), based in Nigeria and working with teams worldwide.
 His focus now is B2B: he redesigns and rebuilds company websites for founders and business owners, in Framer or custom code (Next.js), with a CMS the team can edit, forms that report to their analytics, redirects that protect their search traffic, and a clean handover.
 Typical timelines: a landing page in 5 to 7 days, a full multi-page B2B site in about 4 weeks. Fixed scope and price. Portfolio: adefilasamuel.com.
@@ -16,8 +17,15 @@ For local businesses he can also set up simple systems (online booking with remi
 Good lead signals: a B2B company whose website undersells what it sells or looks dated or generic; a founder or owner; launching a product or entering a new market; needs a designer or front-end developer for the web.
 `.trim();
 
+// Every call in this file goes through ai.ts. This keeps the shape of the old client, so the code below did not have to change.
 function getClient() {
-  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  return {
+    messages: {
+      create: async (p: { model?: string; max_tokens: number; messages: { role: string; content: string }[] }) => ({
+        content: [{ type: 'text' as const, text: await ask(p.messages.map(m => m.content).join(' '), { maxTokens: p.max_tokens }) }],
+      }),
+    },
+  };
 }
 
 // ─── Job lead scoring ────────────────────────────────────────────────────────
@@ -253,7 +261,7 @@ function describe(l: Lead, i: number, kind: DraftKind, angleBase = 0, hookBase =
   ].filter(Boolean).join('\n');
 }
 
-const VOICE = `Voice (strict, applies to every message):
+export const VOICE = `Voice (strict, applies to every message):
 - Warm, clear and professional: an experienced freelancer writing to a business owner he respects. It should read like one person wrote it by hand for this one reader.
 - Plain English and full sentences. Contractions are fine. No slang, no hype, no jokes, no over-familiarity.
 - Short paragraphs of one to three sentences, with a blank line between them.
@@ -269,7 +277,7 @@ const VOICE = `Voice (strict, applies to every message):
 // How every cold message is built: a short, confident introduction of Samuel with one
 // offer and one proof point. The long "observation, why it matters, free advice" shape read
 // like every other cold email and every blog template, so it is gone.
-const PROOF = `Proof points (true, use at most ONE per message and vary which):
+export const PROOF = `Proof points (true, use at most ONE per message and vary which):
 - Top Rated on Upwork, 100% Job Success, 50+ projects delivered.
 - He redesigned and rebuilt 12 pages of DLP Africa's website, a telecommunications company in Ghana, in four weeks, with a CMS for seven products, tracked forms and a clean handover.
 - He built the landing page for The Initial, a consultancy, and its founder got 5+ new clients from it.

@@ -15,6 +15,7 @@ const JOBS: Record<string, string> = {
   '*/15 * * * *': '/api/outbox',
   '0 7 * * *': '/api/cron',
   '0 12 * * *': '/api/find-emails',
+  '30 7 * * *': '/api/b2b-daily',
 };
 
 export default {

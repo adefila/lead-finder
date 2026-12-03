@@ -17,6 +17,10 @@ Without a terminal: Cloudflare dashboard > Workers & Pages > lead-finder > Setti
 
 `MAIL_PAUSED` is a secret on purpose. A deploy never resets it. (A plain value in `wrangler.jsonc` would be reset by every deploy.)
 
+## The daily B2B run (replaces the old daily search)
+
+`/api/b2b-daily` runs at 07:30 UTC. It finds B2B companies, reads each one's website, keeps only a finding whose quote is really on the page, writes the email from it and leaves up to 15 a day in To contact (nothing is sent). It needs the secret `GEMINI_API_KEY` (free key from Google AI Studio): `echo KEY | npx wrangler secret put GEMINI_API_KEY --name lead-finder`. Settings, as plain vars or secrets: `B2B_DAILY_CAP` (15), `B2B_MIN_CONFIDENCE` (70), `B2B_AUDIT_BUDGET` (40 sites read a day), `B2B_PAUSED=true` to stop it. Try it without saving: open `/api/b2b-daily?dry=1&limit=3` while signed in, or call it with the timer secret.
+
 ## Pause and resume finding new leads
 
 ```bash
