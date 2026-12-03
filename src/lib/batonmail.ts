@@ -1,10 +1,11 @@
 // Baton's own email design for the pitch to developers and agencies: the same layout as the emails Baton sends itself (see handover/src/lib/mail.ts):
 // a black header with the logo, a white card, one title, a few plain lines, one red button and a short note, with a dark mode.
+// The banner is 956x400 (twice its 478px display width, for sharp screens) and about 40 KB, so it arrives with the text.
 // The header picture is linked from batonedit.com (the Zoho API sends no inline pictures). The plain-text version is the draft itself.
 
 const ORIGIN = 'https://batonedit.com';
 // Served by Lead Finder (a public path), so the picture is there without waiting for a Baton deploy.
-const STRIP = 'https://leads.adefilasamuel.com/brand/baton-email-banner-v2.jpg';
+const STRIP = 'https://leads.adefilasamuel.com/brand/baton-email-banner-v3.jpg';
 const FONT = "'Switzer',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 

@@ -265,11 +265,19 @@ export function batonDraft(l: Lead): string {
   return `Subject: ${subjects[(seed >>> 5) % subjects.length]}\n\n${hi}\n\n${body}${BATON_SIGN}`;
 }
 
+// The follow-ups are sent in Baton's designed layout too (batonHtml): a line of text, then one "Label: link" line that becomes the red button.
 export function batonFollowUp(l: Lead, number: number): string {
   const first = l.contactName ? l.contactName.split(" ")[0] : firstName(l);
   const hi = first ? `Hi ${first},` : 'Hi there,';
   const body = number >= 2
-    ? "Last note from me. If client edits ever become a drag on your time, Baton (batonedit.com) is there. Reply any time and I'll set up a test link."
-    : `Just checking my note didn't get buried. Handing a site to a client on Baton is free, and you earn 30% of what they pay for 12 months if they pick a paid plan: ${BATON_PARTNER_URL}`;
-  return `${hi}\n\n${body}\n\nSamuel\nbatonedit.com`;
+    ? "Last note from me. If client edits ever become a drag on your time, Baton is there. Reply any time and I'll set up a test link."
+    : "Just checking my note didn't get buried. Handing a site to a client on Baton is free, and you earn 30% of what they pay for 12 months if they pick a paid plan.";
+  return `${hi}
+
+${body}
+
+See how Baton works: ${BATON_PARTNER_URL}
+
+Samuel
+batonedit.com`;
 }
