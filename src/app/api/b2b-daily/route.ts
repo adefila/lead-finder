@@ -23,7 +23,7 @@ const hostOf = (u?: string) => { try { return u ? new URL(u).hostname.replace(/^
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!(await isAllowed(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (process.env.B2B_PAUSED === 'true') return NextResponse.json({ skipped: 'The daily B2B run is paused (B2B_PAUSED)' });
-  if (provider() === 'none') return NextResponse.json({ skipped: 'No AI key set. Add GEMINI_API_KEY as a Worker secret.' });
+  if (provider() === 'none') return NextResponse.json({ skipped: 'No AI is configured (Workers AI binding, GEMINI_API_KEY or ANTHROPIC_API_KEY).' });
 
   const dry = req.nextUrl.searchParams.get('dry') === '1';
   const cap = Math.min(CAP, Number(req.nextUrl.searchParams.get('limit') ?? CAP));
@@ -62,7 +62,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       kept.push({ lead, audit });
     } catch (e) {
       rejected.push({ name: lead.title, why: String((e as Error).message).slice(0, 80) });
-      if (/No AI key|rate limited/i.test(String((e as Error).message))) break;
+      if (/No AI is configured|rate limited/i.test(String((e as Error).message))) break;
     }
   }
   kept.sort((a, b) => (b.audit.confidence + b.audit.best!.impact / 2) - (a.audit.confidence + a.audit.best!.impact / 2));
