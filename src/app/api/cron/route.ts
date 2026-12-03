@@ -21,6 +21,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!(await isAllowed(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  // FIND_PAUSED=true: no new leads are searched for. Sending, follow-ups (Baton included) and reply checks go on, they run from /api/outbox.
+  // A Worker secret, so a deploy never resets it (see docs/cloudflare.md).
+  if (process.env.FIND_PAUSED === 'true') return NextResponse.json({ skipped: 'Finding new leads is paused (FIND_PAUSED). Sending and follow-ups continue.' });
+
   const start = Date.now();
   console.log('[cron] Run started');
 

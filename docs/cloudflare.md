@@ -17,6 +17,15 @@ Without a terminal: Cloudflare dashboard > Workers & Pages > lead-finder > Setti
 
 `MAIL_PAUSED` is a secret on purpose. A deploy never resets it. (A plain value in `wrangler.jsonc` would be reset by every deploy.)
 
+## Pause and resume finding new leads
+
+```bash
+echo true  | npx wrangler secret put FIND_PAUSED --name lead-finder   # no new leads come in
+echo false | npx wrangler secret put FIND_PAUSED --name lead-finder   # new leads come in again
+```
+
+While paused, the 07:00 timer (`/api/cron`) does nothing. Sending, follow-ups (Baton ones too, which use templates), reply checks and the 12:00 email finder all go on. The 07:00 timer was also taken off the Worker on 3 Dec 2026 (so nothing even calls the route); a deploy puts it back from `wrangler.jsonc`, and `FIND_PAUSED` then keeps it paused. To resume: set `FIND_PAUSED` to false, and add the cron `0 7 * * *` back (a deploy does that).
+
 To stop the timers completely instead: Workers & Pages > lead-finder > Settings > Triggers > Cron Triggers, delete them. The next deploy puts them back, because they are in `wrangler.jsonc`.
 
 ## The timers (in `cloudflare-worker.ts`, set in `wrangler.jsonc`)
