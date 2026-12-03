@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isAllowed } from '@/lib/session';
 import { fetchPlacesLeads } from '@/lib/places';
 import { fetchCompaniesHouseLeads } from '@/lib/companies';
+import { fetchFundingLeads } from '@/lib/fundingleads';
 import { getExistingLeadIds, getLeads, getSentIds, markSent, saveLeads } from '@/lib/supabase';
 import { provider } from '@/lib/ai';
 import { auditSite } from '@/lib/siteaudit';
@@ -22,10 +23,11 @@ const hostOf = (u?: string) => { try { return u ? new URL(u).hostname.replace(/^
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!(await isAllowed(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (process.env.B2B_PAUSED === 'true') return NextResponse.json({ skipped: 'The daily B2B run is paused (B2B_PAUSED)' });
   if (provider() === 'none') return NextResponse.json({ skipped: 'No AI is configured (Workers AI binding, GEMINI_API_KEY or ANTHROPIC_API_KEY).' });
 
   const dry = req.nextUrl.searchParams.get('dry') === '1';
+  // A paused run still allows a dry run (it saves nothing), so it can be tried before it is switched on.
+  if (process.env.B2B_PAUSED === 'true' && !dry) return NextResponse.json({ skipped: 'The daily B2B run is paused (B2B_PAUSED)' });
   const cap = Math.min(CAP, Number(req.nextUrl.searchParams.get('limit') ?? CAP));
   const start = Date.now();
   const deadline = start + 11 * 60_000;
@@ -36,12 +38,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const need = cap - doneToday;
   if (need <= 0) return NextResponse.json({ skipped: `Already made ${doneToday} today (cap ${cap})` });
 
-  const [places, companies] = await Promise.all([fetchPlacesLeads().catch(() => [] as Lead[]), fetchCompaniesHouseLeads().catch(() => [] as Lead[])]);
+  // Where the day's companies come from: B2B_SOURCES, default "funding" (companies in the news for a raise or a launch). Add "places" and "companies" to include those searches too.
+  const sources = (process.env.B2B_SOURCES ?? 'funding').split(/[,s|]+/);
+  const [funding, places, companies] = await Promise.all([
+    sources.includes('funding') ? fetchFundingLeads().catch(() => [] as Lead[]) : [],
+    sources.includes('places') ? fetchPlacesLeads().catch(() => [] as Lead[]) : [],
+    sources.includes('companies') ? fetchCompaniesHouseLeads().catch(() => [] as Lead[]) : [],
+  ]);
   const [sentIds, existingIds] = await Promise.all([getSentIds(365), getExistingLeadIds()]);
   const known = new Set([...sentIds, ...existingIds]);
   const hosts = new Set(existing.map(l => hostOf(l.contactLinks?.website)).filter(Boolean) as string[]);
   const emails = new Set(existing.map(l => l.contactEmail?.toLowerCase()).filter(Boolean) as string[]);
-  const candidates = [...places, ...companies].filter(l => {
+  const candidates = [...funding, ...places, ...companies].filter(l => {
     if (l.contactLinks?.segment !== 'b2b' || !l.contactEmail || !l.contactLinks?.website || known.has(l.id)) return false;
     const h = hostOf(l.contactLinks.website), e = l.contactEmail.toLowerCase();
     if ((h && hosts.has(h)) || emails.has(e)) return false;
@@ -74,7 +82,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const preview: unknown[] = [];
   for (const { lead, audit } of varied.slice(0, need)) {
     if (Date.now() > deadline) break;
-    const draft = await draftFromAudit(lead.title, audit).catch(() => null);
+    const draft = await draftFromAudit(lead.title, audit, false, lead.contactLinks?.funding).catch(() => null);
     if (!draft) { rejected.push({ name: lead.title, why: 'draft did not pass the checks' }); continue; }
     const best = audit.best!;
     const why = `Why this lead (checked on their site): ${best.problem}. ${best.kind === 'quote' ? `Their words: "${best.evidence}".` : best.observation} The change: ${best.fix}. ${audit.sells ? `They sell: ${audit.sells}.` : ''}`;

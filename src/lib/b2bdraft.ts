@@ -20,7 +20,7 @@ Would a one-page sketch of that first screen for your site be useful? Just say s
 Samuel
 adefilasamuel.com`;
 
-export async function draftFromAudit(company: string, audit: SiteAudit, retried = false): Promise<string | null> {
+export async function draftFromAudit(company: string, audit: SiteAudit, retried = false, news?: string): Promise<string | null> {
   const best = audit.best;
   if (!best) return null;
   const greeting = audit.person ? `Hi ${audit.person.name.split(/\s+/)[0]},` : `Hi ${company} team,`;
@@ -35,7 +35,8 @@ ${PROOF}
 
 ${found}
 The change he would make: ${best.fix}
-They sell: ${audit.sells || 'unknown'}, to: ${audit.audience || 'unknown'}.
+They sell: ${audit.sells || 'unknown'}, to: ${audit.audience || 'unknown'}.${news ? `
+Public news about them: "${news}". You may mention it once, briefly and factually, only to explain why you are writing now (for example "saw the news about your round"). No congratulations, no praise.` : ''}
 
 Format, and follow this example closely in structure and tone:
 ${EXAMPLE}
@@ -52,13 +53,13 @@ ${VOICE}
 
 Return ONLY the email text.`;
   const raw = (await ask(prompt, { maxTokens: 600 })).trim().replace(/^```\w*\n?|```$/g, '').trim();
-  if (!/^Subject:\s*\S/i.test(raw)) return retried ? null : draftFromAudit(company, audit, true);
+  if (!/^Subject:\s*\S/i.test(raw)) return retried ? null : draftFromAudit(company, audit, true, news);
   const text = dedupeGreeting(ensureGreeting(fixCurrency(softenOptOut(dedupeGreeting(fixGreeting(softenAbsolutes(humanize(raw)))))), 'en'));
   // Same ending every time, with a blank line before the name.
   const body = text.replace(/\s*Samuel\s*\n?\s*adefilasamuel\.com\s*$/i, '').trimEnd() + '\n\nSamuel\nadefilasamuel.com';
   const ev = norm(best.evidence);
   const quoted = best.kind === 'fact' || norm(text).includes(ev.slice(0, Math.min(30, ev.length)));
   const leaked = /measured facts|buttons and links that ask|meta description|page title|h1:/i.test(text);
-  if (/^Subject:\s*A clearer home page headline\s*$/im.test(text) || !quoted || leaked || hasGenericClose(text) || /\b(undefined|NaN)\b/.test(text)) return retried ? null : draftFromAudit(company, audit, true);
+  if (/^Subject:\s*A clearer home page headline\s*$/im.test(text) || !quoted || leaked || hasGenericClose(text) || /\b(undefined|NaN)\b/.test(text)) return retried ? null : draftFromAudit(company, audit, true, news);
   return body;
 }

@@ -17,6 +17,8 @@ export interface ContactLinks {
   segment?: 'b2b' | 'baton';
   // B2B daily run: when this lead's website was read and checked.
   audited?: string;
+  // The news headline (a raise or a launch) that put this company on the list.
+  funding?: string;
   // Jobs: how well the job fits your uploaded profile (kept here so no database change is needed).
   // Set once a skipped job was brought back because it matched your profile, so skipping it again sticks.
   matchRestored?: true;
