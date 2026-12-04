@@ -17,6 +17,7 @@ export interface SiteAudit {
   contribute: string;         // how Samuel can help, specific to them
   person: { name: string; role: string } | null; // a founder or owner named on the site, only when the text ties the name to the role
   pages: string[];
+  rawIssues: number;          // how many problems the model named, before they were checked against the page
 }
 
 const UA = 'Mozilla/5.0 (compatible; SiteReader/1.0)';
@@ -88,6 +89,23 @@ function measured(read: SiteRead): AuditIssue[] {
   return out;
 }
 
+// A quote that is close to a real line (a word dropped, an ellipsis, a changed quote mark) is replaced by that real line, so what the owner sees is always exact.
+const words = (s: string) => norm(s).replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter(w => w.length > 1);
+function snapToPage(evidence: string, text: string): string | null {
+  if (norm(text).includes(norm(evidence))) return evidence;
+  const ew = new Set(words(evidence));
+  if (ew.size < 4) return null;
+  let best: { line: string; score: number } | null = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('PAGE ') || line.length < 25) continue;
+    const lw = new Set(words(line));
+    let hit = 0; for (const w of ew) if (lw.has(w)) hit++;
+    const score = hit / Math.max(ew.size, lw.size);
+    if (!best || score > best.score) best = { line, score };
+  }
+  return best && best.score >= 0.7 ? best.line.slice(0, 220) : null;
+}
+
 const PROMPT = `You are reading a B2B company's website on behalf of Samuel Adefila, a web designer and developer (Framer and Next.js, a CMS the team can edit, analytics on forms, redirects that protect search traffic) who rebuilds company websites for founders and business owners.
 
 Below is what the site says. Work out:
@@ -116,8 +134,10 @@ export async function auditSite(name: string, website: string): Promise<SiteAudi
   const quoted: AuditIssue[] = (parsed.issues ?? [])
     .filter(i => i?.problem && i.evidence && i.fix)
     .map(i => ({ kind: 'quote' as const, theme: 'message', problem: String(i.problem).trim(), evidence: String(i.evidence).trim().replace(/^["'“]|["'”]$/g, ''), observation: '', fix: String(i.fix).trim(), impact: Math.max(0, Math.min(80, Number(i.impact) || 0)) }))
-    // The sentence has to be on the site, in the page text (not in a measured-facts line).
-    .filter(i => i.evidence.length >= 25 && haystack.includes(norm(i.evidence)));
+    .filter(i => i.evidence.length >= 25)
+    // The sentence has to be on the site, in the page text (not in a measured-facts line): exact, or snapped to the real line it came from.
+    .map(i => ({ ...i, evidence: snapToPage(i.evidence, read.text) ?? '' }))
+    .filter(i => i.evidence.length >= 25);
   // A quoted finding is more personal than a measured one, so it is preferred when it is about as strong.
   const issues = [...quoted, ...measured(read)].sort((a, b) => (b.impact + (b.kind === 'quote' ? 8 : 0)) - (a.impact + (a.kind === 'quote' ? 8 : 0)));
   const best = issues[0] ?? null;
@@ -125,5 +145,5 @@ export async function auditSite(name: string, website: string): Promise<SiteAudi
   const person = pn && pn.length < 60 && haystack.includes(norm(pn)) ? { name: pn, role: String(parsed.person?.role ?? '').trim() } : null;
   // Measured findings are certain; a quoted one is as strong as the model judged it, never above 80.
   const confidence = !best ? 0 : best.kind === 'fact' ? Math.min(85, best.impact + 10) : best.impact;
-  return { person, sells: String(parsed.sells ?? '').trim(), audience: String(parsed.audience ?? '').trim(), issues, best, confidence, contribute: String(parsed.contribute ?? '').trim(), pages: read.pages };
+  return { person, sells: String(parsed.sells ?? '').trim(), audience: String(parsed.audience ?? '').trim(), issues, best, confidence, contribute: String(parsed.contribute ?? '').trim(), pages: read.pages, rawIssues: (parsed.issues ?? []).length };
 }

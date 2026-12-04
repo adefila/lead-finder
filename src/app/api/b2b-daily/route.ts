@@ -65,7 +65,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     audited.push(lead.id);
     try {
       const audit = await auditSite(lead.title, lead.contactLinks!.website!);
-      if (!audit?.best) { rejected.push({ name: lead.title, why: 'no finding quoted from the site' }); continue; }
+      if (!audit) { rejected.push({ name: lead.title, why: 'site could not be read' }); continue; }
+      if (!audit.best) { rejected.push({ name: lead.title, why: `model named ${audit.rawIssues} problems, none matched a line on the page` }); continue; }
       if (audit.confidence < MIN_CONFIDENCE) { rejected.push({ name: lead.title, why: `confidence ${audit.confidence}` }); continue; }
       kept.push({ lead, audit });
     } catch (e) {
