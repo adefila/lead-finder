@@ -3,22 +3,22 @@ import { isAllowed } from '@/lib/session';
 import { fetchPlacesLeads } from '@/lib/places';
 import { fetchCompaniesHouseLeads } from '@/lib/companies';
 import { fetchFundingLeads } from '@/lib/fundingleads';
-import { getExistingLeadIds, getLeads, getSentIds, markSent, saveLeads } from '@/lib/supabase';
-import { provider } from '@/lib/ai';
-import { auditSite } from '@/lib/siteaudit';
+import { getExistingLeadIds, getLeads, getSentIds, markSent, saveLeads, unmarkSentSince } from '@/lib/supabase';
+import { notes, provider } from '@/lib/ai';
+import { auditSite, lastFail } from '@/lib/siteaudit';
 import { draftFromAudit } from '@/lib/b2bdraft';
 import type { Lead } from '@/types/lead';
 
-// The daily B2B run: at most B2B_DAILY_CAP (15) leads a day, each one backed by something checked on its own website.
+// The daily B2B run: at most B2B_DAILY_CAP (8) leads a day, each one backed by something checked on its own website.
 // Find B2B companies with a site and an email, read each site, keep only a finding whose quote is really on the page and
 // whose confidence is high enough, write the email from that finding, and leave it in To contact for you to approve.
 // Nothing is queued or sent here. ?dry=1 shows what it would do and saves nothing.
 export const maxDuration = 800;
 export const dynamic = 'force-dynamic';
 
-const CAP = Number(process.env.B2B_DAILY_CAP ?? 15);
+const CAP = Number(process.env.B2B_DAILY_CAP ?? 8);
 const AUDIT_BUDGET = Number(process.env.B2B_AUDIT_BUDGET ?? 40);
-const MIN_CONFIDENCE = Number(process.env.B2B_MIN_CONFIDENCE ?? 70);
+const MIN_CONFIDENCE = Number(process.env.B2B_MIN_CONFIDENCE ?? 55);
 const hostOf = (u?: string) => { try { return u ? new URL(u).hostname.replace(/^www\./, '').toLowerCase() : null; } catch { return null; } };
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
@@ -34,12 +34,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const existing = await getLeads();
   const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+  // ?reset=1 takes back today's "already looked at" marks, for after a run that marked companies without producing drafts.
+  const unmarked = req.nextUrl.searchParams.get('reset') === '1' ? await unmarkSentSince('fund-', dayStart.toISOString()) : 0;
   const doneToday = existing.filter(l => l.contactLinks?.audited && Date.parse(l.contactLinks.audited) >= dayStart.getTime()).length;
   const need = cap - doneToday;
   if (need <= 0) return NextResponse.json({ skipped: `Already made ${doneToday} today (cap ${cap})` });
 
   // Where the day's companies come from: B2B_SOURCES, default "funding" (companies in the news for a raise or a launch). Add "places" and "companies" to include those searches too.
-  const sources = (process.env.B2B_SOURCES ?? 'funding').split(/[,s|]+/);
+  const sources = (process.env.B2B_SOURCES ?? 'funding').split(/[,\s|]+/);
   const [funding, places, companies] = await Promise.all([
     sources.includes('funding') ? fetchFundingLeads().catch(() => [] as Lead[]) : [],
     sources.includes('places') ? fetchPlacesLeads().catch(() => [] as Lead[]) : [],
@@ -49,6 +51,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const known = new Set([...sentIds, ...existingIds]);
   const hosts = new Set(existing.map(l => hostOf(l.contactLinks?.website)).filter(Boolean) as string[]);
   const emails = new Set(existing.map(l => l.contactEmail?.toLowerCase()).filter(Boolean) as string[]);
+  const found = funding.length + places.length + companies.length;
   const candidates = [...funding, ...places, ...companies].filter(l => {
     if (l.contactLinks?.segment !== 'b2b' || !l.contactEmail || !l.contactLinks?.website || known.has(l.id)) return false;
     const h = hostOf(l.contactLinks.website), e = l.contactEmail.toLowerCase();
@@ -60,16 +63,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const audited: string[] = [];
   const kept: { lead: Lead; audit: NonNullable<Awaited<ReturnType<typeof auditSite>>> }[] = [];
   const rejected: { name: string; why: string }[] = [];
+  // A company whose audit failed because the AI failed is not marked as looked at, so it is tried again; three AI failures in a row stop the run.
+  const failed = new Set<string>();
+  let streak = 0;
   for (const lead of candidates.slice(0, AUDIT_BUDGET)) {
-    if (Date.now() > deadline - 120_000 || kept.length >= need * 2) break;
+    if (Date.now() > deadline - 120_000 || kept.length >= need * 2 || streak >= 3) break;
     audited.push(lead.id);
     try {
       const audit = await auditSite(lead.title, lead.contactLinks!.website!);
-      if (!audit) { rejected.push({ name: lead.title, why: 'site could not be read' }); continue; }
+      streak = 0;
+      if (!audit) { rejected.push({ name: lead.title, why: `skipped: ${lastFail}` }); continue; }
       if (!audit.best) { rejected.push({ name: lead.title, why: `model named ${audit.rawIssues} problems, none matched a line on the page` }); continue; }
-      if (audit.confidence < MIN_CONFIDENCE) { rejected.push({ name: lead.title, why: `confidence ${audit.confidence}` }); continue; }
+      if (audit.confidence < MIN_CONFIDENCE) { rejected.push({ name: lead.title, why: `confidence ${audit.confidence} | ${audit.best.theme}: ${audit.best.problem} | "${audit.best.evidence.slice(0, 110)}" | fix: ${audit.best.fix.slice(0, 110)}` }); continue; }
       kept.push({ lead, audit });
     } catch (e) {
+      failed.add(lead.id); streak++;
       rejected.push({ name: lead.title, why: String((e as Error).message).slice(0, 80) });
       if (/No AI is configured|rate limited/i.test(String((e as Error).message))) break;
     }
@@ -102,10 +110,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!dry) {
     if (out.length) await saveLeads(out);
     // Every company looked at is marked, so a rejected one is not read again tomorrow.
-    await markSent(audited);
+    await markSent(audited.filter(id => !failed.has(id)));
   }
   return NextResponse.json({
-    dry, provider: provider(), cap, doneToday, candidates: candidates.length, audited: audited.length, kept: kept.length, saved: dry ? 0 : out.length,
-    seconds: Math.round((Date.now() - start) / 1000), rejected: rejected.slice(0, 25), ...(dry ? { preview } : {}),
+    dry, provider: provider(), cap, doneToday, found, unmarked, failedAudits: failed.size, candidates: candidates.length, audited: audited.length, kept: kept.length, saved: dry ? 0 : out.length,
+    seconds: Math.round((Date.now() - start) / 1000), rejected: rejected.slice(0, 25), ...(dry ? { aiNotes: notes } : {}), ...(dry ? { preview } : {}),
   });
 }

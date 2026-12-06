@@ -49,7 +49,9 @@ function readPage(html: string, url: string): { text: string; facts: string[]; l
   $('script, style, noscript, svg, iframe, nav, footer, [class*="cookie" i], [id*="cookie" i], [class*="consent" i]').remove();
   const parts: string[] = [];
   $('h1, h2, h3, p, li, blockquote, figcaption').each((_, e) => {
-    const t = $(e).text().replace(/\s+/g, ' ').trim();
+    // A space at every line break and element end, so a headline split over spans or a <br> reads "for Visual", not "forVisual".
+    const spaced = ($(e).html() ?? '').replace(/<br\s*\/?>|<\/(span|div|p|li|strong|em|b|i|a|mark|small|h[1-6])>/gi, m => m + ' ');
+    const t = cheerio.load(`<x>${spaced}</x>`).text().replace(/\s+/g, ' ').trim();
     if (t.length > 12 && t.length < 400 && !NOISE.test(t)) parts.push(t);
   });
   const text = [...new Set(parts)].join('\n');
@@ -61,10 +63,27 @@ function readPage(html: string, url: string): { text: string; facts: string[]; l
 
 export interface SiteRead { text: string; facts: string[]; pages: string[]; forms: number; viewport: boolean }
 
+// Sites built in JavaScript (most startup sites) send almost no text in their raw HTML. Their rendered text comes from the free r.jina.ai reader.
+async function renderedText(url: string): Promise<string | null> {
+  try {
+    const res = await fetch('https://r.jina.ai/' + url, { headers: { Accept: 'text/plain', 'X-Return-Format': 'markdown' }, signal: AbortSignal.timeout(25000) });
+    if (!res.ok) return null;
+    const md = await res.text();
+    const lines = md.split('\n').map(l => l.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
+      .filter(l => l.length > 12 && l.length < 400 && !NOISE.test(l) && !/^(title|url source|markdown content|published time):/i.test(l));
+    return [...new Set(lines)].join('\n');
+  } catch { return null; }
+}
+
 export async function readSite(website: string): Promise<SiteRead | null> {
   const home = await getHtml(website);
-  if (!home) return null;
-  const first = readPage(home, website);
+  const first = home ? readPage(home, website) : null;
+  if (!first || first.text.length < 300) {
+    const rendered = await renderedText(website);
+    // forms -1 and viewport true: with only the rendered text, those two cannot be measured, so no finding is made about them.
+    if (rendered && rendered.length >= 300) return { text: `PAGE ${website}\n${rendered}`.slice(0, 9000), facts: first?.facts ?? [], pages: [website], forms: -1, viewport: true };
+    return null;
+  }
   const pages = [website];
   let text = `PAGE ${website}\n${first.text}`;
   let forms = first.forms;
@@ -84,8 +103,7 @@ const PROOF = /case stud|testimonial|trusted by|our (clients|customers)|clients 
 function measured(read: SiteRead): AuditIssue[] {
   const out: AuditIssue[] = [];
   if (!read.viewport) out.push({ kind: 'fact', theme: 'phones', problem: 'the layout is not set up for phones', evidence: 'no mobile layout setting on the home page', observation: 'On a phone your home page loads as the desktop layout shrunk down, which makes it hard to read and tap.', fix: 'rebuild the home page so it fits a phone screen with readable text and tappable buttons', impact: 85 });
-  if (!PROOF.test(read.text)) out.push({ kind: 'fact', theme: 'proof', problem: 'no customer names, numbers or case studies on the pages read', evidence: 'none of the pages read names a customer or gives a number', observation: `I read your home page${read.pages.length > 1 ? ' and the main pages behind it' : ''} and could not find a customer name, a number or a case study that shows who you have worked for.`, fix: 'add a short strip of customer names and one concrete result near the top of the home page', impact: 72 });
-  if (read.forms === 0) out.push({ kind: 'fact', theme: 'form', problem: 'no enquiry form on any page read', evidence: 'no form on the pages read', observation: 'The pages I read have no enquiry form, only a contact link or an email address.', fix: 'add a short enquiry form with two or three fields that reports to your analytics', impact: 62 });
+  // "No customer names" is not measured any more: it is the same generic line for every company, so it is not an email worth sending.
   return out;
 }
 
@@ -118,28 +136,45 @@ Rules, all strict:
 - "evidence" must be ONE exact sentence or headline copied word for word from SITE TEXT, at least 25 characters. The MEASURED FACTS are context only: never quote them, never use them as evidence.
 - Good problems are about what the words say: a headline that never says what they sell or who for, a claim with nothing behind it ("trusted partner" with no name), a service page that never says the next step, a page that talks about the company and not the customer's problem. NOT about a missing button or "contact us" link.
 - Be specific to this company. No "improve your brand", no "looks dated".
-- "fix" is one concrete change to that line or page, in a sentence.
+- The problem is always about the WORDS of a headline or opening line. Never about a missing button, form, link, "Get started", trial, demo or sign-up: you cannot see those, so you cannot know they are missing.
+- "fix" is one concrete change to that line, in a sentence, and it must include a ready replacement line in double quotes, written only from facts the site itself states (never invent a customer, number or feature).
 - "impact" is 0-100: how much it likely costs them. Be strict, most are under 70.
 - If you find nothing that solid, return an empty issues list.
 
 Return ONLY JSON: {"sells":"","audience":"","issues":[{"problem":"","evidence":"","fix":"","impact":0}],"contribute":"","person":{"name":"","role":""} or null}`;
 
+// Why the last audit returned null, so the dry run can say it.
+export let lastFail = '';
+
 export async function auditSite(name: string, website: string): Promise<SiteAudit | null> {
   const read = await readSite(website);
-  if (!read || read.text.length < 300) return null;
-  const raw = await ask(`${PROMPT}\n\nCompany: ${name}\nWebsite: ${website}\n\nMEASURED FACTS (context only)\n${read.facts.join('\n')}\n\nSITE TEXT\n${read.text}`, { maxTokens: 1500, json: true });
-  let parsed: { sells?: string; audience?: string; issues?: { problem?: string; evidence?: string; fix?: string; impact?: number }[]; contribute?: string; person?: { name?: string; role?: string } | null };
-  try { parsed = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? ''); } catch { return null; }
+  if (!read || read.text.length < 300) { lastFail = 'page text too short or unreachable'; return null; }
+  // Only AI companies: the site has to talk about AI in more than a passing mention.
+  const aiHits = (read.text.match(/\b(ai|llms?|agentic|agents?|assistants?|neural|robots?|machine learning|generative|gpt|copilot|foundation models?|mcp)\b/gi) ?? []).length;
+  if (aiHits < 2) { lastFail = `not an AI company (${aiHits} mentions of AI on the site)`; return null; }
+  const prompt = `${PROMPT}\n\nCompany: ${name}\nWebsite: ${website}\n\nMEASURED FACTS (context only)\n${read.facts.join('\n')}\n\nSITE TEXT\n${read.text}`;
+  type Parsed = { sells?: string; audience?: string; issues?: { problem?: string; evidence?: string; fix?: string; impact?: number }[]; contribute?: string; person?: { name?: string; role?: string } | null };
+  // One retry when the answer is not valid JSON (a cut-off or a stray quote).
+  let parsed: Parsed | null = null;
+  for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+    const raw = await ask(prompt, { maxTokens: 1500, json: true });
+    try { parsed = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as Parsed; } catch { lastFail = 'model answer was not JSON: ' + String(raw).slice(0, 80).replace(/\s+/g, ' '); }
+  }
+  if (!parsed) return null;
   const haystack = norm(read.text);
   const quoted: AuditIssue[] = (parsed.issues ?? [])
     .filter(i => i?.problem && i.evidence && i.fix)
     .map(i => ({ kind: 'quote' as const, theme: 'message', problem: String(i.problem).trim(), evidence: String(i.evidence).trim().replace(/^["'“]|["'”]$/g, ''), observation: '', fix: String(i.fix).trim(), impact: Math.max(0, Math.min(80, Number(i.impact) || 0)) }))
     .filter(i => i.evidence.length >= 25)
+    // Not about a button, form or link (the reader cannot see those), and not an animated word list that repeats a word ("GTM GTM design ...").
+    .filter(i => !/\b(button|cta|call[- ]to[- ]action|get started|sign[- ]?up|trial|demo|book a|contact (us|page)|form|link)\b/i.test(`${i.problem} ${i.fix}`) && !/\b(\w{2,})\s+\1\b/i.test(i.evidence) && !/\b\w\s\w\s\w\s\w\b/.test(i.evidence) && !/(.{20,}?)\s*\1/i.test(i.evidence))
     // The sentence has to be on the site, in the page text (not in a measured-facts line): exact, or snapped to the real line it came from.
     .map(i => ({ ...i, evidence: snapToPage(i.evidence, read.text) ?? '' }))
     .filter(i => i.evidence.length >= 25);
   // A quoted finding is more personal than a measured one, so it is preferred when it is about as strong.
-  const issues = [...quoted, ...measured(read)].sort((a, b) => (b.impact + (b.kind === 'quote' ? 8 : 0)) - (a.impact + (a.kind === 'quote' ? 8 : 0)));
+  // A quoted headline finding that is solid enough (55 or more) always comes before a measured one: it is about their own words, the measured ones are generic.
+  const rank = (i: AuditIssue) => (i.kind === 'quote' && i.impact >= 55 ? 1000 : 0) + i.impact;
+  const issues = [...quoted, ...measured(read)].sort((a, b) => rank(b) - rank(a));
   const best = issues[0] ?? null;
   const pn = String(parsed.person?.name ?? '').trim();
   const person = pn && pn.length < 60 && haystack.includes(norm(pn)) ? { name: pn, role: String(parsed.person?.role ?? '').trim() } : null;

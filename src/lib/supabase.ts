@@ -73,6 +73,12 @@ export async function markSent(ids: string[]): Promise<void> {
   await db().from('sent_jobs').upsert(ids.map(id => ({ id, sent_at: new Date().toISOString() })), { onConflict: 'id' });
 }
 
+// Takes back "already looked at" marks that start with a prefix and were made since a time (used to undo a day's marks after a failed run).
+export async function unmarkSentSince(prefix: string, sinceIso: string): Promise<number> {
+  const { data } = await db().from('sent_jobs').delete().like('id', `${prefix}%`).gte('sent_at', sinceIso).select('id');
+  return data?.length ?? 0;
+}
+
 // ─── Leads ───────────────────────────────────────────────────────────────────
 
 // Supabase returns at most 1000 rows per request, so anything bigger is read page by page.

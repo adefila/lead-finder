@@ -13,7 +13,7 @@ Hi Mark,
 
 Your home page headline reads "Innovative solutions for modern industry", and it doesn't say you fabricate steel or who you build for.
 
-I'd rewrite that headline and the first screen around what you make and the jobs you take, so a buyer knows within a few seconds they are in the right place.
+I'd rewrite it to something like "Custom steel fabrication for factories and builders", so a buyer knows within a few seconds they are in the right place.
 
 Would a one-page sketch of that first screen for your site be useful? Just say so if not.
 
@@ -44,7 +44,7 @@ ${EXAMPLE}
 Rules:
 - Line 1 is "Subject: ..." (under 7 words, names the page or the change, no clickbait, and NOT the subject of the example), then a blank line.
 - The greeting is exactly: ${greeting}
-- Three short paragraphs, under 85 words in total: (1) what he noticed${best.kind === 'quote' ? ', quoting the words above exactly once in quotation marks' : ', stated plainly in your own words'}; (2) the one change and what it lets a visitor do; (3) a one-sentence offer of a one-page sketch of that change for their site, then "Just say so if not."
+- Three short paragraphs, under 85 words in total: (1) what he noticed${best.kind === 'quote' ? ', quoting the words above exactly once in quotation marks' : ', stated plainly in your own words'}; (2) the one change, giving the replacement line in quotation marks exactly as it appears in the change above (do not invent another), and what it lets a visitor do; (3) a one-sentence offer of a one-page sketch of that change for their site, then "Just say so if not."
 - Do not use any proof point unless it truly fits; usually leave it out.
 - Sign off "Samuel" and on the next line "adefilasamuel.com".
 - Say nothing that is not in the facts above. No mention of tools, "measured", analysis, Google, reviews or ratings.

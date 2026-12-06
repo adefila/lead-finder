@@ -9,7 +9,7 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 // AI_PROVIDER=gemini|workers|anthropic forces one.
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
-const WORKERS_MODEL = process.env.WORKERS_MODEL ?? '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const WORKERS_MODEL = process.env.WORKERS_MODEL ?? '@cf/openai/gpt-oss-120b';
 const CLAUDE_MODEL = 'claude-haiku-4-5-20251001';
 
 export type Provider = 'gemini' | 'workers' | 'anthropic';
@@ -59,6 +59,9 @@ async function pace(): Promise<void> {
 
 class Permanent extends Error {}
 
+// Why a provider was skipped, so a dry run can say why the answer came from a fallback.
+export const notes: string[] = [];
+
 async function gemini(prompt: string, maxTokens: number, json: boolean): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt++) {
     await pace();
@@ -77,7 +80,7 @@ async function gemini(prompt: string, maxTokens: number, json: boolean): Promise
       }),
     });
     if (res.status === 429 || res.status >= 500) { await new Promise(r => setTimeout(r, 8000 * (attempt + 1))); continue; }
-    if (res.status === 400 || res.status === 401 || res.status === 403) throw new Permanent(`Gemini ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    if (res.status === 400 || res.status === 401 || res.status === 402 || res.status === 403) throw new Permanent(`Gemini ${res.status}: ${(await res.text()).slice(0, 160)}`);
     if (!res.ok) throw new Error(`Gemini ${res.status}`);
     const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     return (data.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
@@ -88,10 +91,19 @@ async function gemini(prompt: string, maxTokens: number, json: boolean): Promise
 async function workers(prompt: string, maxTokens: number): Promise<string> {
   const ai = binding();
   if (!ai) throw new Permanent('Workers AI is not available here');
+  // gpt-oss models use the Responses format: `input` in, an `output` list out (a reasoning item, then the message). The thinking tokens count
+  // against the output limit, so it is given room beyond what the answer needs.
+  if (/gpt-oss/.test(WORKERS_MODEL)) {
+    const r = await ai.run(WORKERS_MODEL, { input: prompt, max_output_tokens: maxTokens * 2 + 1200, reasoning: { effort: 'low' } }) as unknown as { output?: { type?: string; content?: { type?: string; text?: string }[] }[]; response?: string };
+    const msg = (r?.output ?? []).filter(o => o.type === 'message').flatMap(o => o.content ?? []).filter(c => c.type === 'output_text').map(c => c.text ?? '').join('');
+    if (!msg.trim()) throw new Error('Workers AI returned no answer (' + (r?.output ?? []).map(o => o.type).join(',') + ')');
+    return msg;
+  }
   const out = await ai.run(WORKERS_MODEL, { messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.4 });
-  const text = typeof out === 'string' ? out : out?.response;
-  if (!text) throw new Error('Workers AI returned nothing');
-  return text;
+  const res = typeof out === 'string' ? out : out?.response;
+  if (!res) throw new Error('Workers AI returned nothing');
+  // An answer that is JSON can come back already parsed, as an object.
+  return typeof res === 'string' ? res : JSON.stringify(res);
 }
 
 async function claude(prompt: string, maxTokens: number): Promise<string> {
@@ -116,6 +128,7 @@ export async function ask(prompt: string, opts: { maxTokens?: number; json?: boo
       return p === 'gemini' ? await gemini(prompt, maxTokens, !!opts.json) : p === 'workers' ? await workers(prompt, maxTokens) : await claude(prompt, maxTokens);
     } catch (e) {
       last = e;
+      if (notes.length < 8) notes.push(`${p}: ${String((e as Error).message).slice(0, 120)}`);
       if (e instanceof Permanent) { dead.set(p, Date.now() + 6 * 3600_000); console.warn(`[ai] ${p} is not usable now: ${(e as Error).message}`); }
     }
   }

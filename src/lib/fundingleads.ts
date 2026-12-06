@@ -8,9 +8,9 @@ import type { Lead } from '@/types/lead';
 
 const UA = 'Mozilla/5.0 (compatible; LeadReader/1.0)';
 const NEWS_QUERIES = [
-  '"raises" ("Series A" OR "seed round" OR "Series B") (SaaS OR fintech OR B2B OR software) when:3d',
-  '"secures" funding (startup) (platform OR software OR fintech) when:3d',
-  '"closes" "seed" OR "Series A" OR "pre-seed" (startup) when:3d',
+  '"raises" ("Series A" OR "seed round" OR "pre-seed" OR "Series B") ("AI" OR "LLM" OR "AI agents" OR "generative AI") startup when:3d',
+  '"secures" funding AI startup (platform OR software OR agents OR "AI-powered") when:3d',
+  '"closes" ("seed" OR "Series A" OR "pre-seed") ("AI startup" OR "AI platform" OR "AI-native") when:3d',
 ];
 // Consent-first countries (see places.ts): not written to from this source.
 const BLOCKED_TLD = /\.(de|at|es|pt|it|ca)$/i;
@@ -45,7 +45,7 @@ async function newsMentions(): Promise<Mention[]> {
 
 async function launchMentions(): Promise<Mention[]> {
   try {
-    const res = await fetch('https://hn.algolia.com/api/v1/search_by_date?query=%22Launch%20HN%22&tags=story&hitsPerPage=30', { signal: AbortSignal.timeout(12000) });
+    const res = await fetch('https://hn.algolia.com/api/v1/search_by_date?query=%22Launch%20HN%22&tags=story&hitsPerPage=60', { signal: AbortSignal.timeout(12000) });
     if (!res.ok) return [];
     const j = await res.json() as { hits: { objectID: string; title: string; url?: string | null; story_text?: string | null; created_at: string }[] };
     const out: Mention[] = [];
@@ -86,7 +86,7 @@ const pickEmail = (emails: string[]): string | null => {
   return ok.find(e => /^(hello|hi|contact|team|founders?|info|sales|partnerships?)@/i.test(e)) ?? ok[0] ?? null;
 };
 
-export async function fetchFundingLeads(maxResolve = 45): Promise<Lead[]> {
+export async function fetchFundingLeads(maxResolve = 70): Promise<Lead[]> {
   const [launches, news] = [await launchMentions(), await newsMentions()];
   // The two sources take turns, so one cannot use up every lookup.
   const mentions: Mention[] = [];
