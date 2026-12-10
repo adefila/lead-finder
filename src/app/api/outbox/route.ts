@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { hasTimerSecret, isAllowed } from '@/lib/session';
 import { runOutbox } from '@/lib/outbox';
-import { buildMissingDemos } from '@/lib/demoauto';
+import { getOutboxLeads } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
-async function runLane(lane: 'main' | 'baton') {
+async function runLane(lane: 'main' | 'baton', leads?: Awaited<ReturnType<typeof getOutboxLeads>>) {
   try {
-    const result = await runOutbox(lane);
+    const result = await runOutbox(lane, leads);
     console.log(`[outbox${lane === 'baton' ? ':baton' : ''}]`, JSON.stringify(result));
     return result;
   } catch (e) {
@@ -19,19 +19,17 @@ async function runLane(lane: 'main' | 'baton') {
 
 // Your own mailbox and the Baton mailbox each send their own email on every tick, with their own limits.
 async function run() {
-  const main = await runLane('main');
-  const baton = await runLane('baton');
+  // One read of the waiting leads, shared by both lanes (each used to read them again).
+  const leads = await getOutboxLeads();
+  const main = await runLane('main', leads);
+  const baton = await runLane('baton', leads);
   return { ...main, baton };
 }
 
 // Called every ~15 minutes by an external timer (Authorization: Bearer CRON_SECRET),
 // or by the dashboard's "Send the next email now" button.
-// The next few queued leads get their website demo built in the background on every tick, so they are ready when their turn comes.
-const prebuild = () => buildMissingDemos(240_000, 12, 6).then(r => { if (r.tried) console.log(`[outbox] demos built: ${r.built}/${r.tried}`); }).catch(e => console.error('[outbox] demos failed:', e));
-
 export async function GET(req: NextRequest) {
   if (!(await isAllowed(req))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  after(prebuild);
 
   // The timer gives up after 30 seconds, so answer it straight away and do the work
   // after the response. A slow Gmail can then never make the timer report a failure.

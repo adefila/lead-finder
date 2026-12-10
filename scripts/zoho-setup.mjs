@@ -5,6 +5,9 @@
 import readline from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 
+// Pass `main` to set up the personal (non-Baton) mailbox: node scripts/zoho-setup.mjs main  (stores ZOHO_MAIN_* secrets).
+const main = process.argv[2] === 'main';
+const P = main ? 'ZOHO_MAIN_' : 'ZOHO_';
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const ask = async q => (await rl.question(q)).trim();
 const dc = (await ask('Zoho data centre ending of your sign-in address (com, eu, in, com.au, jp) [com]: ')) || 'com';
@@ -28,10 +31,10 @@ if (!token.refresh_token) {
 const acc = await fetch(`https://mail.zoho.${dc}/api/accounts`, { headers: { Authorization: `Zoho-oauthtoken ${token.access_token}` } }).then(r => r.json());
 const accounts = acc.data ?? [];
 console.log(`Mailboxes found: ${accounts.map(a => a.primaryEmailAddress ?? a.mailboxAddress).join(', ') || 'none'}`);
-const account = accounts.find(a => /partners@batonedit\.com/i.test(JSON.stringify(a))) ?? accounts[0];
+const account = accounts.find(a => /partners@batonedit\.com/i.test(JSON.stringify(a)) && !main) ?? accounts[0];
 if (!account) { console.error('No mailbox found for this login. Is the code from the right Zoho account and data centre?'); process.exit(1); }
 
-const secrets = { ZOHO_DC: dc, ZOHO_CLIENT_ID: clientId, ZOHO_CLIENT_SECRET: clientSecret, ZOHO_REFRESH_TOKEN: token.refresh_token, ZOHO_ACCOUNT_ID: String(account.accountId) };
+const secrets = { [P + 'DC']: dc, [P + 'CLIENT_ID']: clientId, [P + 'CLIENT_SECRET']: clientSecret, [P + 'REFRESH_TOKEN']: token.refresh_token, [P + 'ACCOUNT_ID']: String(account.accountId) };
 for (const [name, value] of Object.entries(secrets)) {
   const r = spawnSync('npx', ['wrangler', 'secret', 'put', name, '--name', 'lead-finder'], { input: value, shell: true, encoding: 'utf8' });
   console.log(`${r.status === 0 ? 'saved' : 'FAILED'}: ${name}`);

@@ -5,21 +5,21 @@ import { OPT_OUT, classifyBounce } from '@/lib/mailer';
 // and read through the API instead. Set up once with scripts/zoho-setup.mjs, which stores ZOHO_DC, ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET,
 // ZOHO_REFRESH_TOKEN and ZOHO_ACCOUNT_ID as Worker secrets.
 
-const env = () => ({
-  dc: process.env.ZOHO_DC?.trim() || 'com',
-  id: process.env.ZOHO_CLIENT_ID?.trim(),
-  secret: process.env.ZOHO_CLIENT_SECRET?.trim(),
-  refresh: process.env.ZOHO_REFRESH_TOKEN?.trim(),
-  account: process.env.ZOHO_ACCOUNT_ID?.trim(),
-});
+// Two mailboxes can use the API: 'baton' (ZOHO_* secrets) and 'main' (your personal outreach, ZOHO_MAIN_* secrets, its own Zoho account).
+export type ZohoBox = 'baton' | 'main';
+const env = (box: ZohoBox = 'baton') => {
+  const k = (n: string) => process.env[box === 'main' ? `ZOHO_MAIN_${n}` : `ZOHO_${n}`]?.trim();
+  return { dc: k('DC') || 'com', id: k('CLIENT_ID'), secret: k('CLIENT_SECRET'), refresh: k('REFRESH_TOKEN'), account: k('ACCOUNT_ID') };
+};
 
-export const zohoApiConfigured = () => { const e = env(); return !!(e.id && e.secret && e.refresh && e.account); };
+export const zohoApiConfigured = (box: ZohoBox = 'baton') => { const e = env(box); return !!(e.id && e.secret && e.refresh && e.account); };
 
-let cached: { token: string; until: number } | null = null;
+const cached: Partial<Record<ZohoBox, { token: string; until: number }>> = {};
 
-async function accessToken(): Promise<string> {
-  if (cached && Date.now() < cached.until) return cached.token;
-  const e = env();
+async function accessToken(box: ZohoBox): Promise<string> {
+  const c = cached[box];
+  if (c && Date.now() < c.until) return c.token;
+  const e = env(box);
   const res = await fetch(`https://accounts.zoho.${e.dc}/oauth/v2/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -28,15 +28,15 @@ async function accessToken(): Promise<string> {
   });
   const body = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string };
   if (!body.access_token) throw new Error(`Zoho sign-in failed (${res.status}): ${body.error ?? 'no token'}`);
-  cached = { token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 300) * 1000 };
+  cached[box] = { token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 300) * 1000 };
   return body.access_token;
 }
 
-async function zoho<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const e = env();
+async function zoho<T>(box: ZohoBox, path: string, init: RequestInit = {}): Promise<T> {
+  const e = env(box);
   const res = await fetch(`https://mail.zoho.${e.dc}/api/accounts/${e.account}${path}`, {
     ...init,
-    headers: { Authorization: `Zoho-oauthtoken ${await accessToken()}`, Accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
+    headers: { Authorization: `Zoho-oauthtoken ${await accessToken(box)}`, Accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
     signal: AbortSignal.timeout(25_000),
   });
   const text = await res.text();
@@ -48,8 +48,8 @@ async function zoho<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body.data as T;
 }
 
-export async function sendViaZoho(mail: { fromAddress: string; fromName: string; to: string; subject: string; text: string; html?: string }): Promise<string> {
-  const data = await zoho<{ messageId?: string }>('/messages', {
+export async function sendViaZoho(box: ZohoBox, mail: { fromAddress: string; fromName: string; to: string; subject: string; text: string; html?: string }): Promise<string> {
+  const data = await zoho<{ messageId?: string }>(box, '/messages', {
     method: 'POST',
     body: JSON.stringify({
       fromAddress: `"${mail.fromName.replace(/"/g, '')}" <${mail.fromAddress}>`,
@@ -67,27 +67,27 @@ interface ZohoMessage { messageId?: string; fromAddress?: string; sender?: strin
 const plain = (s?: string) => (s ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"');
 const addressOf = (s?: string) => (plain(s).match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ?? '').toLowerCase();
 
-async function inboxMessages(): Promise<ZohoMessage[]> {
+async function inboxMessages(box: ZohoBox): Promise<ZohoMessage[]> {
   // Zoho lists the Inbox when no folder is named, which needs only the messages permission (looking up folders needs another one).
   const view = '/messages/view?start=1&limit=200&sortBy=date&sortorder=false';
   try {
-    return (await zoho<ZohoMessage[]>(view)) ?? [];
+    return (await zoho<ZohoMessage[]>(box, view)) ?? [];
   } catch (first) {
     // Fall back to finding the Inbox folder by name, if this account's API needs it spelled out.
-    const folders = await zoho<{ folderId: string; folderType?: string; folderName?: string }[]>('/folders').catch(() => null);
+    const folders = await zoho<{ folderId: string; folderType?: string; folderName?: string }[]>(box, '/folders').catch(() => null);
     const inbox = folders?.find(f => /^inbox$/i.test(f.folderType ?? '') || /^inbox$/i.test(f.folderName ?? ''));
     if (!inbox) throw first;
-    return (await zoho<ZohoMessage[]>(`${view}&folderId=${inbox.folderId}`)) ?? [];
+    return (await zoho<ZohoMessage[]>(box, `${view}&folderId=${inbox.folderId}`)) ?? [];
   }
 }
 
 // The newest 200 inbox messages are enough: a reply or a bounce shows up within hours, and this runs every 15 minutes.
-export async function checkRepliesZoho(checks: ReplyCheck[]): Promise<InboxCheck> {
+export async function checkRepliesZoho(box: ZohoBox, checks: ReplyCheck[]): Promise<InboxCheck> {
   const found = new Map<string, { replied: boolean; optedOut: boolean }>();
   const bounced = new Set<string>();
   if (!checks.length) return { replies: found, bounced };
   const sinceFor = new Map(checks.map(c => [c.email.toLowerCase(), c.since.getTime()]));
-  for (const m of await inboxMessages()) {
+  for (const m of await inboxMessages(box)) {
     const from = addressOf(m.fromAddress);
     const at = Number(m.receivedTime) || Date.now();
     const summary = `${m.subject ?? ''} ${m.summary ?? ''}`;
@@ -105,6 +105,6 @@ export async function checkRepliesZoho(checks: ReplyCheck[]): Promise<InboxCheck
 }
 
 // For the dashboard's mailbox test: signs in and counts what it can see, without sending.
-export async function testZoho(): Promise<{ signedIn: true; inboxMessages: number }> {
-  return { signedIn: true, inboxMessages: (await inboxMessages()).length };
+export async function testZoho(box: ZohoBox = 'baton'): Promise<{ signedIn: true; inboxMessages: number }> {
+  return { signedIn: true, inboxMessages: (await inboxMessages(box)).length };
 }

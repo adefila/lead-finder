@@ -19,6 +19,7 @@ export interface MailConfig {
   fromAddress?: string;
   // 'zoho': the mailbox is used through Zoho's web API (no SMTP or IMAP, which Zoho blocks from Cloudflare).
   api?: 'zoho';
+  zohoBox?: 'baton' | 'main';
 }
 
 // The main mailbox (your web-design outreach) or the Baton mailbox (Baton pitches to developers and agencies). Baton has its own login:
@@ -31,10 +32,16 @@ export interface MailConfig {
 export function mailConfig(box: 'main' | 'baton' = 'main'): MailConfig | null {
   const baton = box === 'baton';
   // Baton over Zoho's web API: needs only the Zoho API secrets (see scripts/zoho-setup.mjs) and the sender address.
-  if (baton && zohoApiConfigured()) {
+  if (baton && zohoApiConfigured('baton')) {
     const address = process.env.BATON_MAIL_FROM_ADDRESS?.trim() || process.env.BATON_MAIL_USER?.trim();
     if (!address) return null;
-    return { user: address, pass: '', smtpHost: '', imapHost: '', fromName: process.env.BATON_MAIL_FROM_NAME?.trim() || 'Samuel from Baton', fromAddress: address, api: 'zoho' };
+    return { user: address, pass: '', smtpHost: '', imapHost: '', fromName: process.env.BATON_MAIL_FROM_NAME?.trim() || 'Samuel from Baton', fromAddress: address, api: 'zoho', zohoBox: 'baton' };
+  }
+  // The main mailbox over the same Zoho web API (MAIL_PROVIDER=zoho): sends as MAIL_FROM_ADDRESS, which is the personal Zoho mailbox, with its own ZOHO_MAIN_* API secrets (scripts/zoho-setup.mjs main).
+  if (!baton && process.env.MAIL_PROVIDER?.trim().toLowerCase() === 'zoho' && zohoApiConfigured('main')) {
+    const address = process.env.MAIL_FROM_ADDRESS?.trim() || process.env.MAIL_USER?.trim();
+    if (!address) return null;
+    return { user: address, pass: '', smtpHost: '', imapHost: '', fromName: process.env.MAIL_FROM_NAME?.trim() || 'Samuel Adefila', fromAddress: address, api: 'zoho', zohoBox: 'main' };
   }
   const user = baton ? process.env.BATON_MAIL_USER : (process.env.MAIL_USER ?? process.env.GMAIL_USER);
   const pass = (baton ? process.env.BATON_MAIL_PASSWORD : (process.env.MAIL_PASSWORD ?? process.env.GMAIL_APP_PASSWORD))?.replace(/\s+/g, '');
@@ -62,7 +69,7 @@ export interface OutgoingMail {
 
 export async function sendMail(cfg: MailConfig, mail: OutgoingMail): Promise<string> {
   if (cfg.api === 'zoho') {
-    return sendViaZoho({ fromAddress: cfg.fromAddress ?? cfg.user, fromName: cfg.fromName, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+    return sendViaZoho(cfg.zohoBox ?? 'baton', { fromAddress: cfg.fromAddress ?? cfg.user, fromName: cfg.fromName, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
   }
   const transport = nodemailer.createTransport({
     host: cfg.smtpHost,
@@ -102,7 +109,7 @@ export async function checkReplies(cfg: MailConfig, checks: ReplyCheck[]): Promi
   const found = new Map<string, ReplyFound>();
   const bounced = new Set<string>();
   if (!checks.length) return { replies: found, bounced };
-  if (cfg.api === 'zoho') return checkRepliesZoho(checks);
+  if (cfg.api === 'zoho') return checkRepliesZoho(cfg.zohoBox ?? 'baton', checks);
 
   const client = new ImapFlow({
     host: cfg.imapHost,

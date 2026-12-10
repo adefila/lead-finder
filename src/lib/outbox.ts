@@ -52,6 +52,8 @@ const TEST_MODE = process.env.MAIL_TEST_MODE === 'true';
 // MAIL_PAUSED=true: no new emails and no follow-ups go out. Replies are still checked, lead
 // searches keep running, and scheduled leads wait in the queue until it is switched off.
 const PAUSED = process.env.MAIL_PAUSED === 'true';
+// The Baton lane has its own switch (BATON_MAIL_PAUSED), so pausing the main mailbox does not stop Baton.
+const BATON_PAUSED = process.env.BATON_MAIL_PAUSED === 'true';
 const WINDOW_START = WINDOW_START_H;
 const WINDOW_END = WINDOW_END_H;
 
@@ -225,10 +227,10 @@ export async function outboxStatus(): Promise<Pick<OutboxResult, 'configured' | 
 }
 
 // One run = check replies, then send at most one email. Called every ~15 minutes.
-export async function runOutbox(lane: Lane = 'main'): Promise<OutboxResult> {
+export async function runOutbox(lane: Lane = 'main', preloaded?: Lead[]): Promise<OutboxResult> {
   const batonLane = lane === 'baton';
   const cfg = mailConfig(lane);
-  const leads = (await getOutboxLeads()).filter(l => isBatonLead(l) === batonLane);
+  const leads = (preloaded ?? await getOutboxLeads()).filter(l => isBatonLead(l) === batonLane);
   const dailyLimit = batonLane ? await batonDailyLimit() : DAILY_LIMIT;
   const weeklyLimit = batonLane ? BATON_WEEKLY_LIMIT : WEEKLY_LIMIT;
   const followUpLimit = batonLane ? BATON_FOLLOWUP_DAILY_LIMIT : FOLLOWUP_DAILY_LIMIT;
@@ -313,7 +315,7 @@ export async function runOutbox(lane: Lane = 'main'): Promise<OutboxResult> {
     }
   }
 
-  if (PAUSED) return { ...result, skipped: 'Sending is paused (MAIL_PAUSED). Replies are still checked' };
+  if (batonLane ? BATON_PAUSED : PAUSED) return { ...result, skipped: `Sending is paused (${batonLane ? 'BATON_MAIL_PAUSED' : 'MAIL_PAUSED'}). Replies are still checked` };
 
   // 2. dailyLimit counts new (first) emails on your calendar day (restarts at midnight in MAIL_TIMEZONE), weeklyLimit the week since
   // Sunday 00:00 UTC. Follow-ups are counted separately and have their own daily limit.
